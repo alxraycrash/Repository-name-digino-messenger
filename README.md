@@ -33,3 +33,26 @@ npx eas-cli@latest build -p android --profile preview
 بعد از پایان ساخت، EAS یک لینک دانلود APK می‌دهد. برای این روش به حساب Expo نیاز است. تنظیمات پروژه در `eas.json` طوری قرار داده شده که پروفایل `preview` خروجی APK بسازد.
 
 برای ساخت APK کاملاً محلی، Android Studio، Android SDK و JDK لازم است. در وضعیت فعلی این ابزارها روی PATH سیستم شناسایی نشدند.
+
+## ساخت APK با Codemagic
+
+فایل `codemagic.yaml` در ریشه پروژه قرار دارد و workflow آن APK آزمایشی
+(`assembleDebug`) می‌سازد. برای استفاده:
+
+1. یک repository خالی در GitHub بساز.
+2. در PowerShell از ریشه پروژه اجرا کن:
+
+   ```powershell
+   git add .
+   git commit -m "Prepare Digino Android APK build"
+   git branch -M main
+   git remote add origin https://github.com/USERNAME/digino-messenger.git
+   git push -u origin main
+   ```
+
+   مقدار `USERNAME` و نام repository را با اطلاعات GitHub خودت جایگزین کن.
+3. در Codemagic با GitHub وارد شو، GitHub App را نصب کن و repository را به حساب
+   شخصی Codemagic اضافه کن.
+4. workflow با نام `digino-android-apk` را انتخاب و Build را شروع کن.
+5. پس از موفقیت، از بخش Artifacts فایل `app-debug.apk` را دانلود کن و روی گوشی
+   نصب کن.

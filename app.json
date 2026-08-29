@@ -20,7 +20,13 @@
     },
     "plugins": [
       "expo-asset",
-      "expo-font"
-    ]
+      "expo-font",
+      "expo-system-ui"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "25fb1098-fe5e-470e-91e9-65decd5d3eea"
+      }
+    }
   }
 }
