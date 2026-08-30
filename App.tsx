@@ -1,8 +1,15 @@
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as DocumentPicker from 'expo-document-picker';
 import { StatusBar } from 'expo-status-bar';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   I18nManager,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -13,29 +20,18 @@ import {
   useColorScheme,
   View,
 } from 'react-native';
+import { io, Socket } from 'socket.io-client';
+import { api, clearToken, Dialog, getToken, Message, TOKEN_KEY, User } from './src/api';
 
 I18nManager.allowRTL(true);
 I18nManager.forceRTL(true);
 
 type ThemeMode = 'dark' | 'light';
-type AuthMode = 'login' | 'register';
-type Tab = 'chats' | 'contacts' | 'services' | 'profile';
+type Tab = 'chats' | 'contacts' | 'profile';
+type AuthStep = 'email' | 'code';
+type Palette = (typeof palettes)['dark'];
 
-type Palette = {
-  background: string;
-  surface: string;
-  surfaceSoft: string;
-  border: string;
-  primary: string;
-  primarySoft: string;
-  text: string;
-  textMuted: string;
-  white: string;
-  online: string;
-  danger: string;
-};
-
-const palettes: Record<ThemeMode, Palette> = {
+const palettes = {
   dark: {
     background: '#101217',
     surface: '#1B1E25',
@@ -45,7 +41,6 @@ const palettes: Record<ThemeMode, Palette> = {
     primarySoft: '#183D73',
     text: '#F7F8FA',
     textMuted: '#99A0AF',
-    white: '#FFFFFF',
     online: '#41C883',
     danger: '#FF5D67',
   },
@@ -58,204 +53,46 @@ const palettes: Record<ThemeMode, Palette> = {
     primarySoft: '#DCEAFF',
     text: '#172033',
     textMuted: '#768095',
-    white: '#FFFFFF',
     online: '#20AE70',
     danger: '#E2414D',
   },
 };
 
-const chats = [
-  {
-    id: 'news',
-    title: 'خبر فوری',
-    preview: 'رسانه‌ای برای باخبر بودن؛ هر لحظه کنار شما',
-    time: '۱۲:۴۸',
-    unread: 12,
-    verified: true,
-    color: '#2CCB45',
-    icon: 'flash',
-  },
-  {
-    id: 'family',
-    title: 'خانواده',
-    preview: 'مامان: شام ساعت ۹ آماده است 😊',
-    time: '۱۲:۲۶',
-    unread: 3,
-    color: '#F0A45B',
-    icon: 'people',
-  },
-  {
-    id: 'design',
-    title: 'تیم طراحی دیجینو',
-    preview: 'سارا: نسخه جدید رابط کاربری آماده شد',
-    time: '۱۱:۴۰',
-    unread: 0,
-    color: '#9D78E6',
-    icon: 'brush',
-  },
-  {
-    id: 'armin',
-    title: 'آرمین رضایی',
-    preview: 'پیام صوتی',
-    time: '۱۰:۱۸',
-    unread: 0,
-    color: '#3D9ACB',
-    icon: 'person',
-    muted: true,
-  },
-  {
-    id: 'saved',
-    title: 'پیام‌های ذخیره‌شده',
-    preview: 'یادداشت‌ها و فایل‌های شخصی شما',
-    time: 'دوشنبه',
-    unread: 0,
-    color: '#236ED0',
-    icon: 'bookmark',
-  },
-];
-
-const contacts = [
-  { name: 'سارا احمدی', handle: '@sara_design', color: '#E16F9A', status: 'آنلاین' },
-  { name: 'آرمین رضایی', handle: '@armin_r', color: '#3D9ACB', status: 'آخرین بازدید امروز' },
-  { name: 'نگار محمدی', handle: '@negar_m', color: '#D8955D', status: 'آخرین بازدید دیروز' },
-];
-
-function Avatar({
-  color,
-  icon,
-  size = 54,
-}: {
-  color: string;
-  icon?: string;
-  size?: number;
-}) {
+function Avatar({ color, size = 52, label = 'د' }: { color: string; size?: number; label?: string }) {
   return (
     <View style={[styles.avatar, { backgroundColor: color, width: size, height: size, borderRadius: size / 2 }]}>
-      {icon ? (
-        <MaterialCommunityIcons name={icon as never} size={size * 0.48} color="#FFFFFF" />
-      ) : (
-        <Text style={[styles.avatarLetter, { fontSize: size * 0.35 }]}>د</Text>
-      )}
+      <Text style={[styles.avatarText, { fontSize: Math.max(14, size * 0.34) }]}>{label.slice(0, 1)}</Text>
     </View>
   );
 }
 
-function AuthScreen({
-  palette,
-  mode,
-  setMode,
-  onSuccess,
-}: {
-  palette: Palette;
-  mode: AuthMode;
-  setMode: (mode: AuthMode) => void;
-  onSuccess: () => void;
-}) {
-  const [remember, setRemember] = useState(true);
-  const [showPassword, setShowPassword] = useState(false);
-
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]}>
-      <StatusBar style={palette === palettes.dark ? 'light' : 'dark'} />
-      <ScrollView contentContainerStyle={styles.authScroll} keyboardShouldPersistTaps="handled">
-        <View style={styles.logoWrap}>
-          <View style={[styles.logo, { backgroundColor: palette.primary }]}>
-            <MaterialCommunityIcons name="message-text-outline" size={40} color="#FFFFFF" />
-          </View>
-          <Text style={[styles.brand, { color: palette.text }]}>دیجینو</Text>
-          <Text style={[styles.tagline, { color: palette.textMuted }]}>پیام‌رسانی ساده، امن و دوست‌داشتنی</Text>
-        </View>
-
-        <View style={[styles.authCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-          <Text style={[styles.authTitle, { color: palette.text }]}>
-            {mode === 'login' ? 'خوش برگشتی!' : 'حساب دیجینو بساز'}
-          </Text>
-          <Text style={[styles.authSubtitle, { color: palette.textMuted }]}>
-            {mode === 'login' ? 'برای ادامه وارد حساب خودت شو' : 'با ایمیل خودت، سریع و امن شروع کن'}
-          </Text>
-
-          {mode === 'register' && (
-            <Field palette={palette} label="نام نمایشی" icon="account-outline" placeholder="مثلاً علی رضایی" />
-          )}
-          <Field palette={palette} label="ایمیل" icon="email-outline" placeholder="name@example.com" keyboardType="email-address" />
-          <View>
-            <Field
-              palette={palette}
-              label="رمز عبور"
-              icon="lock-outline"
-              placeholder="حداقل ۸ کاراکتر"
-              secureTextEntry={!showPassword}
-            />
-            <Pressable onPress={() => setShowPassword(!showPassword)} style={styles.passwordToggle}>
-              <MaterialCommunityIcons
-                name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                size={21}
-                color={palette.textMuted}
-              />
-            </Pressable>
-          </View>
-
-          {mode === 'login' ? (
-            <View style={styles.rememberRow}>
-              <Pressable onPress={() => setRemember(!remember)} style={styles.rememberTap}>
-                <Switch value={remember} onValueChange={setRemember} trackColor={{ false: palette.border, true: palette.primary }} thumbColor="#FFFFFF" />
-                <Text style={[styles.rememberText, { color: palette.textMuted }]}>مرا به خاطر بسپار</Text>
-              </Pressable>
-              <Pressable>
-                <Text style={[styles.linkText, { color: palette.primary }]}>فراموشی رمز؟</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <Text style={[styles.termsText, { color: palette.textMuted }]}>
-              با ساخت حساب، با قوانین و حریم خصوصی دیجینو موافقی.
-            </Text>
-          )}
-
-          <Pressable onPress={onSuccess} style={[styles.primaryButton, { backgroundColor: palette.primary }]}>
-            <Text style={styles.primaryButtonText}>{mode === 'login' ? 'ورود به دیجینو' : 'ساخت حساب'}</Text>
-            <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
-          </Pressable>
-
-          <View style={styles.authSwitchRow}>
-            <Text style={[styles.rememberText, { color: palette.textMuted }]}>
-              {mode === 'login' ? 'حساب نداری؟' : 'قبلاً ثبت‌نام کردی؟'}
-            </Text>
-            <Pressable onPress={() => setMode(mode === 'login' ? 'register' : 'login')}>
-              <Text style={[styles.linkText, { color: palette.primary }]}>
-                {mode === 'login' ? 'ثبت‌نام کن' : 'وارد شو'}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </ScrollView>
-    </SafeAreaView>
-  );
-}
-
-function Field({
+function InputField({
   palette,
   label,
   icon,
   placeholder,
-  secureTextEntry,
-  keyboardType,
+  value,
+  onChangeText,
+  keyboardType = 'default',
 }: {
   palette: Palette;
   label: string;
   icon: string;
   placeholder: string;
-  secureTextEntry?: boolean;
+  value: string;
+  onChangeText: (value: string) => void;
   keyboardType?: 'email-address' | 'default';
 }) {
   return (
-    <View style={styles.fieldWrap}>
+    <View style={styles.field}>
       <Text style={[styles.fieldLabel, { color: palette.text }]}>{label}</Text>
-      <View style={[styles.inputWrap, { borderColor: palette.border, backgroundColor: palette.surfaceSoft }]}>
+      <View style={[styles.inputBox, { backgroundColor: palette.surfaceSoft, borderColor: palette.border }]}>
         <MaterialCommunityIcons name={icon as never} size={21} color={palette.textMuted} />
         <TextInput
+          value={value}
+          onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={palette.textMuted}
-          secureTextEntry={secureTextEntry}
           keyboardType={keyboardType}
           autoCapitalize="none"
           style={[styles.input, { color: palette.text }]}
@@ -265,173 +102,352 @@ function Field({
   );
 }
 
-function ChatsScreen({ palette, onOpenChat }: { palette: Palette; onOpenChat: (title: string) => void }) {
-  return (
-    <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.chatList}>
-      <View style={[styles.welcomeCard, { backgroundColor: palette.primary }]}>
-        <View style={styles.welcomeText}>
-          <Text style={styles.welcomeEyebrow}>سلام، خوش آمدی 👋</Text>
-          <Text style={styles.welcomeTitle}>با خیال راحت گفتگو کن</Text>
-          <Text style={styles.welcomeDescription}>پیام‌هایت همیشه امن و هماهنگ روی دستگاه‌هایت.</Text>
-        </View>
-        <MaterialCommunityIcons name="shield-check-outline" size={48} color="rgba(255,255,255,0.84)" />
-      </View>
+function AuthScreen({ palette, onLogin }: { palette: Palette; onLogin: (token: string, user: User) => void }) {
+  const [step, setStep] = useState<AuthStep>('email');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
 
+  async function sendCode() {
+    if (!email.trim()) return setNotice('ایمیل را وارد کن.');
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await api.requestCode(email);
+      setNotice(result.devCode ? `${result.message} کد تست: ${result.devCode}` : result.message);
+      setStep('code');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'ارسال کد ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify() {
+    if (!/^\d{6}$/.test(code.trim())) return setNotice('کد ۶ رقمی را وارد کن.');
+    setBusy(true);
+    setNotice('');
+    try {
+      const result = await api.verifyCode({ email, code, displayName, username });
+      await AsyncStorage.setItem(TOKEN_KEY, result.token);
+      onLogin(result.token, result.user);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'کد واردشده صحیح نیست.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]}>
+      <StatusBar style={palette === palettes.dark ? 'light' : 'dark'} />
+      <ScrollView contentContainerStyle={styles.authScroll} keyboardShouldPersistTaps="handled">
+        <View style={styles.brandBlock}>
+          <View style={[styles.logo, { backgroundColor: palette.primary }]}>
+            <MaterialCommunityIcons name="message-text-outline" size={42} color="#FFFFFF" />
+          </View>
+          <Text style={[styles.brand, { color: palette.text }]}>دیجینو</Text>
+          <Text style={[styles.tagline, { color: palette.textMuted }]}>پیام‌رسانی ساده، امن و واقعی</Text>
+        </View>
+        <View style={[styles.authCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+          {step === 'email' ? (
+            <>
+              <Text style={[styles.heading, { color: palette.text }]}>ورود به دیجینو</Text>
+              <Text style={[styles.subheading, { color: palette.textMuted }]}>کد تأیید را به ایمیلت می‌فرستیم</Text>
+              <InputField palette={palette} label="ایمیل" icon="email-outline" placeholder="name@example.com" value={email} onChangeText={setEmail} keyboardType="email-address" />
+              <InputField palette={palette} label="نام نمایشی برای حساب جدید" icon="account-outline" placeholder="مثلاً علی رضایی" value={displayName} onChangeText={setDisplayName} />
+              <InputField palette={palette} label="آیدی عمومی اختیاری" icon="at" placeholder="مثلاً ali_75" value={username} onChangeText={setUsername} />
+              <PrimaryButton palette={palette} busy={busy} title="دریافت کد ورود" onPress={sendCode} icon="arrow-back" />
+            </>
+          ) : (
+            <>
+              <Text style={[styles.heading, { color: palette.text }]}>کد تأیید</Text>
+              <Text style={[styles.subheading, { color: palette.textMuted }]}>کد ارسال‌شده برای {email} را وارد کن</Text>
+              <InputField palette={palette} label="کد ۶ رقمی" icon="shield-key-outline" placeholder="۱۲۳۴۵۶" value={code} onChangeText={setCode} />
+              <PrimaryButton palette={palette} busy={busy} title="تأیید و ورود" onPress={verify} icon="checkmark" />
+              <Pressable onPress={() => setStep('email')} style={styles.centerLink}>
+                <Text style={[styles.link, { color: palette.primary }]}>تغییر ایمیل</Text>
+              </Pressable>
+            </>
+          )}
+          {!!notice && <Text style={[styles.notice, { color: notice.includes('کد تست') ? palette.online : palette.danger }]}>{notice}</Text>}
+          <Text style={[styles.terms, { color: palette.textMuted }]}>ورود با کد یک‌بارمصرف انجام می‌شود و نشست حساب روی دستگاه ذخیره خواهد شد.</Text>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function PrimaryButton({ palette, busy, title, onPress, icon }: { palette: Palette; busy: boolean; title: string; onPress: () => void; icon: string }) {
+  return (
+    <Pressable disabled={busy} onPress={onPress} style={[styles.primaryButton, { backgroundColor: palette.primary, opacity: busy ? 0.7 : 1 }]}>
+      {busy ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={styles.primaryText}>{title}</Text><Ionicons name={icon as never} size={20} color="#FFFFFF" /></>}
+    </Pressable>
+  );
+}
+
+function ChatList({ palette, dialogs, onOpen, onCreate }: { palette: Palette; dialogs: Dialog[]; onOpen: (dialog: Dialog) => void; onCreate: () => void }) {
+  return (
+    <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+      <View style={[styles.hero, { backgroundColor: palette.primary }]}>
+        <View style={styles.heroCopy}>
+          <Text style={styles.heroSmall}>خوش آمدی 👋</Text>
+          <Text style={styles.heroTitle}>گفتگوهای واقعی دیجینو</Text>
+          <Text style={styles.heroDescription}>پیام‌ها روی سرور محلی تو ذخیره و لحظه‌ای همگام می‌شوند.</Text>
+        </View>
+        <MaterialCommunityIcons name="cloud-check-outline" size={48} color="#DCEAFF" />
+      </View>
       <View style={[styles.sectionHeader, { borderBottomColor: palette.border }]}>
         <Text style={[styles.sectionTitle, { color: palette.text }]}>گفتگوها</Text>
-        <Text style={[styles.sectionCount, { color: palette.textMuted }]}>{chats.length} گفتگو</Text>
+        <Text style={[styles.muted, { color: palette.textMuted }]}>{dialogs.length} گفتگو</Text>
       </View>
-
-      {chats.map((chat) => (
-        <Pressable key={chat.id} onPress={() => onOpenChat(chat.title)} style={[styles.chatRow, { borderBottomColor: palette.border }]}>
-          <Avatar color={chat.color} icon={chat.icon} />
-          <View style={styles.chatMain}>
-            <View style={styles.chatTopLine}>
-              <View style={styles.titleLine}>
-                <Text numberOfLines={1} style={[styles.chatTitle, { color: palette.text }]}>
-                  {chat.title}
-                </Text>
-                {chat.verified && <MaterialCommunityIcons name="check-decagram" size={16} color={palette.primary} />}
-              </View>
-              <Text style={[styles.chatTime, { color: palette.textMuted }]}>{chat.time}</Text>
+      {dialogs.length === 0 ? (
+        <View style={styles.empty}>
+          <MaterialCommunityIcons name="chat-plus-outline" size={54} color={palette.primary} />
+          <Text style={[styles.emptyTitle, { color: palette.text }]}>هنوز گفتگویی نداری</Text>
+          <Text style={[styles.muted, { color: palette.textMuted }]}>از مخاطبین کاربر پیدا کن یا گروه و کانال بساز.</Text>
+        </View>
+      ) : dialogs.map((dialog) => (
+        <Pressable key={dialog.id} onPress={() => onOpen(dialog)} style={[styles.dialogRow, { borderBottomColor: palette.border }]}>
+          <Avatar label={dialog.title || 'د'} color={dialog.type === 'channel' ? '#41B982' : dialog.type === 'group' ? '#9D78E6' : '#3D9ACB'} />
+          <View style={styles.dialogCopy}>
+            <View style={styles.dialogTop}>
+              <Text numberOfLines={1} style={[styles.dialogTitle, { color: palette.text }]}>{dialog.title}</Text>
+              <Text style={[styles.time, { color: palette.textMuted }]}>{dialog.lastMessage ? new Date(dialog.lastMessage.createdAt).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }) : ''}</Text>
             </View>
-            <View style={styles.chatBottomLine}>
-              <Text numberOfLines={1} style={[styles.chatPreview, { color: palette.textMuted }]}>{chat.preview}</Text>
-              {chat.unread > 0 ? (
-                <View style={[styles.unread, { backgroundColor: palette.primary }]}>
-                  <Text style={styles.unreadText}>{chat.unread > 9 ? '۹+' : chat.unread}</Text>
-                </View>
-              ) : chat.muted ? (
-                <Ionicons name="volume-mute-outline" size={17} color={palette.textMuted} />
-              ) : null}
+            <View style={styles.dialogBottom}>
+              <Text numberOfLines={1} style={[styles.preview, { color: palette.textMuted }]}>{dialog.lastMessage?.body || (dialog.type === 'channel' ? 'کانال جدید' : 'گفتگو را شروع کن')}</Text>
+              <Text style={[styles.typeLabel, { color: palette.primary }]}>{dialog.type === 'private' ? 'خصوصی' : dialog.type === 'group' ? 'گروه' : 'کانال'}</Text>
             </View>
           </View>
         </Pressable>
       ))}
+      <Pressable onPress={onCreate} style={[styles.createButton, { backgroundColor: palette.primary }]}>
+        <Ionicons name="add" size={25} color="#FFFFFF" />
+        <Text style={styles.primaryText}>ساخت گروه یا کانال</Text>
+      </Pressable>
     </ScrollView>
   );
 }
 
-function ContactsScreen({ palette }: { palette: Palette }) {
+function ContactsScreen({ palette, token, onOpen }: { palette: Palette; token: string; onOpen: (dialog: Dialog) => void }) {
+  const [query, setQuery] = useState('');
+  const [users, setUsers] = useState<User[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  async function search() {
+    if (query.trim().length < 2) return setUsers([]);
+    setBusy(true);
+    try {
+      setUsers((await api.searchUsers(token, query)).users);
+    } catch (error) {
+      Alert.alert('خطا', error instanceof Error ? error.message : 'جست‌وجو ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startChat(user: User) {
+    try {
+      onOpen((await api.openPrivate(token, user.id)).dialog);
+    } catch (error) {
+      Alert.alert('خطا', error instanceof Error ? error.message : 'ساخت گفتگو ناموفق بود.');
+    }
+  }
+
   return (
-    <ScrollView contentContainerStyle={styles.pageContent}>
+    <ScrollView contentContainerStyle={styles.page}>
       <Text style={[styles.pageTitle, { color: palette.text }]}>مخاطبین</Text>
       <View style={[styles.searchBox, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-        <Ionicons name="search" size={21} color={palette.textMuted} />
-        <TextInput placeholder="جست‌وجوی مخاطب" placeholderTextColor={palette.textMuted} style={[styles.input, { color: palette.text }]} />
+        <Ionicons name="search" size={20} color={palette.textMuted} />
+        <TextInput value={query} onChangeText={setQuery} onSubmitEditing={search} placeholder="آیدی یا نام کاربر" placeholderTextColor={palette.textMuted} style={[styles.input, { color: palette.text }]} />
+        <Pressable onPress={search}>{busy ? <ActivityIndicator color={palette.primary} /> : <Text style={[styles.searchAction, { color: palette.primary }]}>جست‌وجو</Text>}</Pressable>
       </View>
-      <Pressable style={[styles.inviteCard, { backgroundColor: palette.primarySoft }]}>
-        <View style={[styles.inviteIcon, { backgroundColor: palette.primary }]}>
-          <Ionicons name="person-add-outline" size={22} color="#FFFFFF" />
-        </View>
-        <View style={styles.inviteText}>
-          <Text style={[styles.contactName, { color: palette.text }]}>دعوت از دوستان</Text>
-          <Text style={[styles.contactHandle, { color: palette.textMuted }]}>دیجینو را به دوستانت معرفی کن</Text>
-        </View>
-        <Ionicons name="chevron-back" size={20} color={palette.primary} />
-      </Pressable>
-      {contacts.map((contact) => (
-        <Pressable key={contact.handle} style={[styles.contactRow, { borderBottomColor: palette.border }]}>
-          <Avatar color={contact.color} size={50} />
-          <View style={styles.contactText}>
-            <Text style={[styles.contactName, { color: palette.text }]}>{contact.name}</Text>
-            <Text style={[styles.contactHandle, { color: contact.status === 'آنلاین' ? palette.online : palette.textMuted }]}>
-              {contact.status} · {contact.handle}
-            </Text>
+      {users.map((person) => (
+        <Pressable key={person.id} onPress={() => startChat(person)} style={[styles.contactRow, { borderBottomColor: palette.border }]}>
+          <Avatar color="#3D9ACB" label={person.displayName} size={50} />
+          <View style={styles.contactCopy}>
+            <Text style={[styles.contactName, { color: palette.text }]}>{person.displayName}</Text>
+            <Text style={[styles.muted, { color: palette.textMuted }]}>@{person.username} · {person.email}</Text>
           </View>
           <Ionicons name="chatbubble-ellipses-outline" size={21} color={palette.primary} />
         </Pressable>
       ))}
+      {query.length > 1 && !busy && users.length === 0 && <Text style={[styles.muted, { color: palette.textMuted, textAlign: 'center', marginTop: 40 }]}>کاربری پیدا نشد.</Text>}
     </ScrollView>
   );
 }
 
-function ProfileScreen({
-  palette,
-  theme,
-  setTheme,
-}: {
-  palette: Palette;
-  theme: ThemeMode;
-  setTheme: (theme: ThemeMode) => void;
-}) {
-  const settings = [
-    { icon: 'bell-outline', title: 'اعلان‌ها و صداها', color: '#E1A22D' },
-    { icon: 'lock-outline', title: 'حریم خصوصی و امنیت', color: '#5C9BE7' },
-    { icon: 'cloud-outline', title: 'داده و ذخیره‌سازی', color: '#7C6CDE' },
-    { icon: 'translate', title: 'زبان برنامه', color: '#41B982' },
-  ];
+function ProfileScreen({ palette, user, token, theme, setTheme, onUser, onLogout }: { palette: Palette; user: User; token: string; theme: ThemeMode; setTheme: (value: ThemeMode) => void; onUser: (user: User) => void; onLogout: () => void }) {
+  const [displayName, setDisplayName] = useState(user.displayName);
+  const [username, setUsername] = useState(user.username);
+  const [busy, setBusy] = useState(false);
+
+  async function save() {
+    setBusy(true);
+    try {
+      const result = await api.updateMe(token, { displayName, username });
+      onUser(result.user);
+      Alert.alert('ذخیره شد', 'پروفایل به‌روزرسانی شد.');
+    } catch (error) {
+      Alert.alert('خطا', error instanceof Error ? error.message : 'ذخیره ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
-    <ScrollView contentContainerStyle={styles.pageContent}>
+    <ScrollView contentContainerStyle={styles.page}>
       <Text style={[styles.pageTitle, { color: palette.text }]}>حساب من</Text>
       <View style={[styles.profileCard, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-        <Avatar color={palette.primary} size={72} />
-        <View style={styles.profileInfo}>
-          <Text style={[styles.profileName, { color: palette.text }]}>کاربر دیجینو</Text>
-          <Text style={[styles.profileEmail, { color: palette.textMuted }]}>user@digino.ir</Text>
-          <Text style={[styles.profileStatus, { color: palette.online }]}>● آنلاین</Text>
-        </View>
-        <Ionicons name="create-outline" size={22} color={palette.primary} />
-      </View>
-      <Text style={[styles.settingsLabel, { color: palette.textMuted }]}>تنظیمات برنامه</Text>
-      <View style={[styles.settingsBox, { backgroundColor: palette.surface, borderColor: palette.border }]}>
-        {settings.map((item) => (
-          <Pressable key={item.title} style={[styles.settingRow, { borderBottomColor: palette.border }]}>
-            <View style={[styles.settingIcon, { backgroundColor: item.color }]}>
-              <MaterialCommunityIcons name={item.icon as never} size={19} color="#FFFFFF" />
-            </View>
-            <Text style={[styles.settingTitle, { color: palette.text }]}>{item.title}</Text>
-            <Ionicons name="chevron-back" size={19} color={palette.textMuted} />
-          </Pressable>
-        ))}
-        <View style={styles.settingRow}>
-          <View style={[styles.settingIcon, { backgroundColor: '#637083' }]}>
-            <Ionicons name="moon-outline" size={19} color="#FFFFFF" />
-          </View>
-          <Text style={[styles.settingTitle, { color: palette.text }]}>حالت تاریک</Text>
-          <Switch
-            value={theme === 'dark'}
-            onValueChange={(value) => setTheme(value ? 'dark' : 'light')}
-            trackColor={{ false: palette.border, true: palette.primary }}
-            thumbColor="#FFFFFF"
-          />
+        <Avatar color={palette.primary} size={72} label={user.displayName} />
+        <View style={styles.profileCopy}>
+          <Text style={[styles.profileName, { color: palette.text }]}>{user.displayName}</Text>
+          <Text style={[styles.muted, { color: palette.textMuted }]}>{user.email}</Text>
+          <Text style={[styles.status, { color: palette.online }]}>● آنلاین · @{user.username}</Text>
         </View>
       </View>
-      <View style={styles.versionText}>
-        <Text style={[styles.contactHandle, { color: palette.textMuted }]}>دیجینو · نسخه آزمایشی ۰.۱.۰</Text>
+      <InputField palette={palette} label="نام نمایشی" icon="account-outline" placeholder="نام" value={displayName} onChangeText={setDisplayName} />
+      <InputField palette={palette} label="آیدی عمومی" icon="at" placeholder="username" value={username} onChangeText={setUsername} />
+      <PrimaryButton palette={palette} busy={busy} title="ذخیره تغییرات" onPress={save} icon="checkmark" />
+      <View style={[styles.settingRow, { backgroundColor: palette.surface, borderColor: palette.border }]}>
+        <View style={[styles.settingIcon, { backgroundColor: '#637083' }]}><Ionicons name="moon-outline" size={19} color="#FFFFFF" /></View>
+        <Text style={[styles.settingTitle, { color: palette.text }]}>حالت تاریک</Text>
+        <Switch value={theme === 'dark'} onValueChange={(value) => setTheme(value ? 'dark' : 'light')} trackColor={{ false: palette.border, true: palette.primary }} thumbColor="#FFFFFF" />
       </View>
+      <Pressable onPress={onLogout} style={[styles.logout, { borderColor: palette.danger }]}>
+        <Ionicons name="log-out-outline" size={20} color={palette.danger} />
+        <Text style={[styles.logoutText, { color: palette.danger }]}>خروج از حساب</Text>
+      </Pressable>
     </ScrollView>
   );
 }
 
-function ChatDetail({ palette, title, onBack }: { palette: Palette; title: string; onBack: () => void }) {
+function CreateDialog({ visible, palette, token, onClose, onCreated }: { visible: boolean; palette: Palette; token: string; onClose: () => void; onCreated: (dialog: Dialog) => void }) {
+  const [type, setType] = useState<'group' | 'channel'>('group');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function create() {
+    if (!title.trim()) return Alert.alert('نام لازم است', 'نام گروه یا کانال را وارد کن.');
+    setBusy(true);
+    try {
+      const result = await api.createDialog(token, { type, title, description });
+      setTitle('');
+      setDescription('');
+      onCreated(result.dialog);
+      onClose();
+    } catch (error) {
+      Alert.alert('خطا', error instanceof Error ? error.message : 'ساخت گفتگو ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.modalBackdrop}>
+        <View style={[styles.modal, { backgroundColor: palette.surface }]}>
+          <View style={styles.modalHeader}>
+            <Text style={[styles.heading, { color: palette.text }]}>ساخت گفتگوی جدید</Text>
+            <Pressable onPress={onClose}><Ionicons name="close" size={24} color={palette.textMuted} /></Pressable>
+          </View>
+          <View style={styles.segment}>
+            {(['group', 'channel'] as const).map((item) => (
+              <Pressable key={item} onPress={() => setType(item)} style={[styles.segmentItem, type === item && { backgroundColor: palette.primary }]}>
+                <Text style={{ color: type === item ? '#FFFFFF' : palette.textMuted, fontWeight: '700' }}>{item === 'group' ? 'گروه' : 'کانال'}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <InputField palette={palette} label="نام" icon="forum-outline" placeholder="مثلاً دوستان دیجینو" value={title} onChangeText={setTitle} />
+          <InputField palette={palette} label="توضیح" icon="text-box-outline" placeholder="توضیح کوتاه" value={description} onChangeText={setDescription} />
+          <PrimaryButton palette={palette} busy={busy} title="ساختن" onPress={create} icon="checkmark" />
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function ChatDetail({ palette, token, user, dialog, socket, onBack }: { palette: Palette; token: string; user: User; dialog: Dialog; socket: Socket | null; onBack: () => void }) {
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [body, setBody] = useState('');
+  const [busy, setBusy] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
+
+  useEffect(() => {
+    api.messages(token, dialog.id).then((result) => setMessages(result.messages)).catch((error) => Alert.alert('خطا', error.message));
+    const listener = (message: Message) => {
+      if (message.dialogId === dialog.id) setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]);
+    };
+    socket?.on('message:new', listener);
+    return () => { socket?.off('message:new', listener); };
+  }, [dialog.id, socket, token]);
+
+  async function sendMessage() {
+    const text = body.trim();
+    if (!text) return;
+    setBody('');
+    setBusy(true);
+    try {
+      const result = await api.sendMessage(token, dialog.id, { body: text });
+      setMessages((current) => current.some((item) => item.id === result.message.id) ? current : [...current, result.message]);
+    } catch (error) {
+      setBody(text);
+      Alert.alert('خطا', error instanceof Error ? error.message : 'ارسال ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendFile() {
+    const result = await DocumentPicker.getDocumentAsync({ copyToCacheDirectory: true });
+    if (result.canceled || !result.assets?.[0]) return;
+    setBusy(true);
+    try {
+      const file = result.assets[0];
+      const upload = await api.upload(token, { uri: file.uri, name: file.name, type: file.mimeType || 'application/octet-stream' });
+      const sent = await api.sendMessage(token, dialog.id, { body: file.name, type: file.mimeType?.startsWith('image/') ? 'image' : 'file', attachmentUrl: upload.url });
+      setMessages((current) => current.some((item) => item.id === sent.message.id) ? current : [...current, sent.message]);
+    } catch (error) {
+      Alert.alert('خطا', error instanceof Error ? error.message : 'ارسال فایل ناموفق بود.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]}>
       <StatusBar style={palette === palettes.dark ? 'light' : 'dark'} />
-      <View style={[styles.detailHeader, { backgroundColor: palette.surface, borderBottomColor: palette.border }]}>
-        <Pressable onPress={onBack} style={styles.iconButton}>
-          <Ionicons name="arrow-forward" size={24} color={palette.text} />
-        </Pressable>
-        <Avatar color={palette.primary} size={42} />
-        <View style={styles.detailTitleWrap}>
-          <Text style={[styles.detailTitle, { color: palette.text }]}>{title}</Text>
-          <Text style={[styles.chatPreview, { color: palette.online }]}>آنلاین</Text>
+      <View style={[styles.chatHeader, { backgroundColor: palette.surface, borderBottomColor: palette.border }]}>
+        <Pressable onPress={onBack} style={styles.iconButton}><Ionicons name="arrow-forward" size={24} color={palette.text} /></Pressable>
+        <Avatar color={dialog.type === 'private' ? '#3D9ACB' : '#9D78E6'} size={42} label={dialog.title} />
+        <View style={styles.chatHeaderCopy}><Text style={[styles.chatHeaderTitle, { color: palette.text }]}>{dialog.title}</Text><Text style={[styles.muted, { color: palette.online }]}>{dialog.members.length} عضو</Text></View>
+        <Pressable onPress={onBack} style={styles.iconButton}><Ionicons name="information-circle-outline" size={23} color={palette.text} /></Pressable>
+      </View>
+      <KeyboardAvoidingView style={styles.chatBody} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.messages} onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}>
+          {messages.length === 0 && <View style={styles.empty}><View style={[styles.emptyIcon, { backgroundColor: palette.primarySoft }]}><MaterialCommunityIcons name="shield-check-outline" size={36} color={palette.primary} /></View><Text style={[styles.emptyTitle, { color: palette.text }]}>گفتگوی امن دیجینو</Text><Text style={[styles.muted, { color: palette.textMuted }]}>اولین پیام را بفرست.</Text></View>}
+          {messages.map((message) => {
+            const mine = message.senderId === user.id;
+            return (
+              <View key={message.id} style={[styles.bubble, mine ? styles.mine : styles.theirs, { backgroundColor: mine ? palette.primary : palette.surface, borderColor: palette.border }]}>
+                <Text style={{ color: mine ? '#FFFFFF' : palette.text, fontSize: 14 }}>{message.body || 'فایل پیوست'}</Text>
+                {message.attachmentUrl && <Text style={{ color: mine ? '#D8E8FF' : palette.primary, fontSize: 11, marginTop: 5 }}>📎 فایل پیوست شد</Text>}
+                <Text style={{ color: mine ? '#D8E8FF' : palette.textMuted, fontSize: 10, marginTop: 4 }}>{new Date(message.createdAt).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' })}</Text>
+              </View>
+            );
+          })}
+        </ScrollView>
+        <View style={[styles.composer, { backgroundColor: palette.surface, borderTopColor: palette.border }]}>
+          <Pressable disabled={busy} onPress={sendFile} style={styles.iconButton}><Ionicons name="attach-outline" size={27} color={palette.primary} /></Pressable>
+          <TextInput value={body} onChangeText={setBody} onSubmitEditing={sendMessage} placeholder="پیام بنویس..." placeholderTextColor={palette.textMuted} style={[styles.composerInput, { color: palette.text, backgroundColor: palette.surfaceSoft }]} />
+          <Pressable disabled={busy} onPress={sendMessage} style={[styles.sendButton, { backgroundColor: palette.primary, opacity: busy ? 0.6 : 1 }]}><Ionicons name="arrow-up" size={22} color="#FFFFFF" /></Pressable>
         </View>
-        <Pressable style={styles.iconButton}><Ionicons name="call-outline" size={22} color={palette.text} /></Pressable>
-        <Pressable style={styles.iconButton}><Ionicons name="ellipsis-vertical" size={22} color={palette.text} /></Pressable>
-      </View>
-      <View style={styles.emptyChat}>
-        <View style={[styles.emptyChatIcon, { backgroundColor: palette.primarySoft }]}>
-          <MaterialCommunityIcons name="message-text-outline" size={37} color={palette.primary} />
-        </View>
-        <Text style={[styles.emptyChatTitle, { color: palette.text }]}>گفتگوی امن دیجینو</Text>
-        <Text style={[styles.emptyChatText, { color: palette.textMuted }]}>پیام‌هایت را اینجا بنویس و گفتگو را شروع کن.</Text>
-      </View>
-      <View style={[styles.composer, { backgroundColor: palette.surface, borderTopColor: palette.border }]}>
-        <Pressable style={styles.iconButton}><Ionicons name="add-circle-outline" size={27} color={palette.primary} /></Pressable>
-        <TextInput placeholder="پیام بنویس..." placeholderTextColor={palette.textMuted} style={[styles.composerInput, { color: palette.text, backgroundColor: palette.surfaceSoft }]} />
-        <Pressable style={[styles.sendButton, { backgroundColor: palette.primary }]}><Ionicons name="arrow-up" size={22} color="#FFFFFF" /></Pressable>
-      </View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -439,169 +455,176 @@ function ChatDetail({ palette, title, onBack }: { palette: Palette; title: strin
 export default function App() {
   const systemScheme = useColorScheme();
   const [theme, setTheme] = useState<ThemeMode>(systemScheme === 'light' ? 'light' : 'dark');
-  const [authenticated, setAuthenticated] = useState(false);
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
+  const [token, setToken] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [dialogs, setDialogs] = useState<Dialog[]>([]);
   const [tab, setTab] = useState<Tab>('chats');
-  const [selectedChat, setSelectedChat] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Dialog | null>(null);
+  const [createVisible, setCreateVisible] = useState(false);
+  const socketRef = useRef<Socket | null>(null);
   const palette = palettes[theme];
 
-  const tabItems = useMemo(
-    () => [
-      { id: 'chats' as Tab, label: 'گفتگوها', icon: 'chatbubble-ellipses-outline' },
-      { id: 'contacts' as Tab, label: 'مخاطبین', icon: 'people-outline' },
-      { id: 'services' as Tab, label: 'خدمات', icon: 'grid-outline' },
-      { id: 'profile' as Tab, label: 'حساب من', icon: 'person-circle-outline' },
-    ],
-    [],
-  );
+  useEffect(() => {
+    getToken().then(async (saved) => {
+      if (!saved) return setLoading(false);
+      try {
+        const result = await api.me(saved);
+        setToken(saved);
+        setUser(result.user);
+      } catch {
+        await clearToken();
+      } finally {
+        setLoading(false);
+      }
+    });
+  }, []);
 
-  if (!authenticated) {
-    return <AuthScreen palette={palette} mode={authMode} setMode={setAuthMode} onSuccess={() => setAuthenticated(true)} />;
+  useEffect(() => {
+    if (!token || !user) return;
+    socketRef.current?.disconnect();
+    socketRef.current = io('http://10.74.186.47:3000', { auth: { token }, transports: ['websocket'] });
+    return () => { socketRef.current?.disconnect(); socketRef.current = null; };
+  }, [token, user]);
+
+  async function refreshDialogs() {
+    if (!token) return;
+    try {
+      setDialogs((await api.dialogs(token)).dialogs);
+    } catch (error) {
+      Alert.alert('خطا', error instanceof Error ? error.message : 'دریافت گفتگوها ناموفق بود.');
+    }
   }
 
-  if (selectedChat) {
-    return <ChatDetail palette={palette} title={selectedChat} onBack={() => setSelectedChat(null)} />;
+  useEffect(() => { if (token) refreshDialogs(); }, [token]);
+
+  async function logout() {
+    socketRef.current?.disconnect();
+    await clearToken();
+    setToken(null);
+    setUser(null);
+    setDialogs([]);
+    setSelected(null);
   }
+
+  const tabs = useMemo(() => [
+    { id: 'chats' as Tab, label: 'گفتگوها', icon: 'chatbubble-ellipses-outline' },
+    { id: 'contacts' as Tab, label: 'مخاطبین', icon: 'people-outline' },
+    { id: 'profile' as Tab, label: 'حساب من', icon: 'person-circle-outline' },
+  ], []);
+
+  if (loading) return <SafeAreaView style={[styles.safe, styles.loading, { backgroundColor: palette.background }]}><ActivityIndicator size="large" color={palette.primary} /><Text style={[styles.muted, { color: palette.textMuted }]}>در حال بررسی نشست...</Text></SafeAreaView>;
+  if (!token || !user) return <AuthScreen palette={palette} onLogin={(nextToken, nextUser) => { setToken(nextToken); setUser(nextUser); }} />;
+  if (selected) return <ChatDetail palette={palette} token={token} user={user} dialog={selected} socket={socketRef.current} onBack={() => { setSelected(null); refreshDialogs(); }} />;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: palette.background }]}>
       <StatusBar style={theme === 'dark' ? 'light' : 'dark'} />
       <View style={styles.appHeader}>
-        <View style={styles.headerIdentity}>
-          <Avatar color={palette.primary} size={43} />
-          <View>
-            <Text style={[styles.headerGreeting, { color: palette.textMuted }]}>پیام‌رسان</Text>
-            <Text style={[styles.headerTitle, { color: palette.text }]}>دیجینو</Text>
-          </View>
-        </View>
-        <View style={styles.headerActions}>
-          <Pressable style={styles.iconButton}><Ionicons name="search-outline" size={23} color={palette.text} /></Pressable>
-          <Pressable style={styles.iconButton}><Ionicons name="ellipsis-vertical" size={23} color={palette.text} /></Pressable>
-        </View>
+        <View style={styles.headerIdentity}><Avatar color={palette.primary} size={43} label={user.displayName} /><View><Text style={[styles.headerSmall, { color: palette.textMuted }]}>پیام‌رسان</Text><Text style={[styles.headerTitle, { color: palette.text }]}>دیجینو</Text></View></View>
+        <Pressable onPress={() => setTab('profile')}><Text style={[styles.headerUsername, { color: palette.textMuted }]}>@{user.username}</Text></Pressable>
       </View>
-
       <View style={styles.content}>
-        {tab === 'chats' && <ChatsScreen palette={palette} onOpenChat={setSelectedChat} />}
-        {tab === 'contacts' && <ContactsScreen palette={palette} />}
-        {tab === 'services' && (
-          <View style={styles.placeholderPage}>
-            <MaterialCommunityIcons name="widgets-outline" size={50} color={palette.primary} />
-            <Text style={[styles.pageTitle, { color: palette.text }]}>خدمات دیجینو</Text>
-            <Text style={[styles.emptyChatText, { color: palette.textMuted }]}>ربات‌ها، کانال‌ها و امکانات بیشتر به‌زودی</Text>
-          </View>
-        )}
-        {tab === 'profile' && <ProfileScreen palette={palette} theme={theme} setTheme={setTheme} />}
+        {tab === 'chats' && <ChatList palette={palette} dialogs={dialogs} onOpen={setSelected} onCreate={() => setCreateVisible(true)} />}
+        {tab === 'contacts' && <ContactsScreen palette={palette} token={token} onOpen={(dialog) => { setSelected(dialog); setTab('chats'); }} />}
+        {tab === 'profile' && <ProfileScreen palette={palette} user={user} token={token} theme={theme} setTheme={setTheme} onUser={setUser} onLogout={logout} />}
       </View>
-
-      {tab === 'chats' && (
-        <Pressable style={[styles.fab, { backgroundColor: palette.primary }]} onPress={() => setTab('contacts')}>
-          <Ionicons name="create-outline" size={27} color="#FFFFFF" />
-        </Pressable>
-      )}
-
       <View style={[styles.bottomNav, { backgroundColor: palette.surface, borderTopColor: palette.border }]}>
-        {tabItems.map((item) => {
+        {tabs.map((item) => {
           const active = item.id === tab;
-          return (
-            <Pressable key={item.id} onPress={() => setTab(item.id)} style={styles.navItem}>
-              <View style={[styles.navIconWrap, active && { backgroundColor: palette.primarySoft }]}>
-                <Ionicons name={item.icon as never} size={22} color={active ? palette.primary : palette.textMuted} />
-              </View>
-              <Text style={[styles.navLabel, { color: active ? palette.primary : palette.textMuted }]}>{item.label}</Text>
-            </Pressable>
-          );
+          return <Pressable key={item.id} onPress={() => setTab(item.id)} style={styles.navItem}><View style={[styles.navIcon, active && { backgroundColor: palette.primarySoft }]}><Ionicons name={item.icon as never} size={22} color={active ? palette.primary : palette.textMuted} /></View><Text style={[styles.navText, { color: active ? palette.primary : palette.textMuted }]}>{item.label}</Text></Pressable>;
         })}
       </View>
+      <CreateDialog visible={createVisible} palette={palette} token={token} onClose={() => setCreateVisible(false)} onCreated={(dialog) => { setDialogs((current) => [dialog, ...current]); setSelected(dialog); }} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  loading: { alignItems: 'center', justifyContent: 'center', gap: 14 },
   authScroll: { flexGrow: 1, justifyContent: 'center', padding: 22 },
-  logoWrap: { alignItems: 'center', marginBottom: 28 },
+  brandBlock: { alignItems: 'center', marginBottom: 28 },
   logo: { width: 82, height: 82, borderRadius: 28, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
-  brand: { fontSize: 31, fontWeight: '800', letterSpacing: -0.5 },
+  brand: { fontSize: 31, fontWeight: '800' },
   tagline: { fontSize: 14, marginTop: 7 },
   authCard: { borderWidth: 1, borderRadius: 26, padding: 21 },
-  authTitle: { textAlign: 'right', fontSize: 23, fontWeight: '800' },
-  authSubtitle: { textAlign: 'right', fontSize: 14, marginTop: 7, marginBottom: 18 },
-  fieldWrap: { marginTop: 12 },
+  heading: { textAlign: 'right', fontSize: 22, fontWeight: '800' },
+  subheading: { textAlign: 'right', fontSize: 14, marginTop: 7, marginBottom: 15 },
+  field: { marginTop: 12 },
   fieldLabel: { textAlign: 'right', fontSize: 13, fontWeight: '700', marginBottom: 7 },
-  inputWrap: { minHeight: 52, borderWidth: 1, borderRadius: 15, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10 },
+  inputBox: { minHeight: 52, borderWidth: 1, borderRadius: 15, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, gap: 10 },
   input: { flex: 1, textAlign: 'right', fontSize: 15, paddingVertical: 0 },
-  passwordToggle: { position: 'absolute', left: 14, bottom: 15 },
-  rememberRow: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginTop: 16 },
-  rememberTap: { flexDirection: 'row-reverse', alignItems: 'center', gap: 6 },
-  rememberText: { fontSize: 13 },
-  linkText: { fontSize: 13, fontWeight: '700' },
-  termsText: { textAlign: 'right', fontSize: 12, lineHeight: 19, marginTop: 17 },
-  primaryButton: { height: 53, borderRadius: 16, marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  primaryButtonText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
-  authSwitchRow: { flexDirection: 'row-reverse', justifyContent: 'center', gap: 6, marginTop: 20 },
+  primaryButton: { minHeight: 53, borderRadius: 16, marginTop: 22, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 15 },
+  primaryText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  centerLink: { alignItems: 'center', marginTop: 17 },
+  link: { fontSize: 13, fontWeight: '700' },
+  notice: { textAlign: 'right', fontSize: 12, lineHeight: 19, marginTop: 14 },
+  terms: { textAlign: 'right', fontSize: 11.5, lineHeight: 18, marginTop: 17 },
   appHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 18, paddingTop: 12, paddingBottom: 10 },
   headerIdentity: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10 },
-  headerGreeting: { textAlign: 'right', fontSize: 11 },
+  headerSmall: { textAlign: 'right', fontSize: 11 },
   headerTitle: { textAlign: 'right', fontSize: 19, fontWeight: '800', marginTop: 1 },
-  headerActions: { flexDirection: 'row-reverse', alignItems: 'center' },
-  iconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  headerUsername: { fontSize: 12, maxWidth: 130 },
   content: { flex: 1 },
-  chatList: { paddingHorizontal: 15, paddingBottom: 95 },
-  welcomeCard: { minHeight: 116, borderRadius: 22, padding: 18, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
-  welcomeText: { flex: 1, alignItems: 'flex-end', marginLeft: 16 },
-  welcomeEyebrow: { color: 'rgba(255,255,255,0.78)', fontSize: 12, fontWeight: '600' },
-  welcomeTitle: { color: '#FFFFFF', fontSize: 19, fontWeight: '800', marginTop: 5 },
-  welcomeDescription: { color: 'rgba(255,255,255,0.8)', fontSize: 12, lineHeight: 18, textAlign: 'right', marginTop: 6 },
+  list: { paddingHorizontal: 15, paddingBottom: 22 },
+  hero: { minHeight: 116, borderRadius: 22, padding: 18, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  heroCopy: { flex: 1, alignItems: 'flex-end', marginLeft: 16 },
+  heroSmall: { color: '#DCEAFF', fontSize: 12 },
+  heroTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '800', marginTop: 5 },
+  heroDescription: { color: '#DCEAFF', fontSize: 12, lineHeight: 18, textAlign: 'right', marginTop: 6 },
   sectionHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 9, borderBottomWidth: 1 },
   sectionTitle: { fontSize: 16, fontWeight: '800' },
-  sectionCount: { fontSize: 12 },
-  chatRow: { minHeight: 82, flexDirection: 'row-reverse', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, gap: 12 },
+  muted: { fontSize: 12 },
+  dialogRow: { minHeight: 82, flexDirection: 'row-reverse', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, gap: 12 },
   avatar: { alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  avatarLetter: { color: '#FFFFFF', fontWeight: '800' },
-  chatMain: { flex: 1, minWidth: 0 },
-  chatTopLine: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' },
-  titleLine: { flex: 1, flexDirection: 'row-reverse', alignItems: 'center', gap: 5 },
-  chatTitle: { fontSize: 15, fontWeight: '800', textAlign: 'right', flexShrink: 1 },
-  chatTime: { fontSize: 11, marginRight: 8 },
-  chatBottomLine: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginTop: 7 },
-  chatPreview: { fontSize: 12.5, textAlign: 'right', flex: 1 },
-  unread: { minWidth: 23, height: 23, paddingHorizontal: 6, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginRight: 9 },
-  unreadText: { color: '#FFFFFF', fontSize: 11, fontWeight: '800' },
-  fab: { position: 'absolute', left: 18, bottom: 86, width: 57, height: 57, borderRadius: 29, alignItems: 'center', justifyContent: 'center', elevation: 5, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8 },
+  avatarText: { color: '#FFFFFF', fontWeight: '800' },
+  dialogCopy: { flex: 1, minWidth: 0 },
+  dialogTop: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' },
+  dialogTitle: { fontSize: 15, fontWeight: '800', textAlign: 'right', flexShrink: 1 },
+  time: { fontSize: 11, marginRight: 8 },
+  dialogBottom: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginTop: 7 },
+  preview: { fontSize: 12.5, textAlign: 'right', flex: 1 },
+  typeLabel: { fontSize: 10, marginRight: 9 },
+  empty: { alignItems: 'center', justifyContent: 'center', paddingTop: 75, paddingHorizontal: 30, gap: 9 },
+  emptyIcon: { width: 76, height: 76, borderRadius: 25, alignItems: 'center', justifyContent: 'center', marginBottom: 5 },
+  emptyTitle: { fontSize: 18, fontWeight: '800' },
+  createButton: { minHeight: 52, borderRadius: 17, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 18 },
   bottomNav: { height: 76, borderTopWidth: 1, flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', paddingBottom: 6 },
-  navItem: { alignItems: 'center', justifyContent: 'center', minWidth: 70 },
-  navIconWrap: { width: 42, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
-  navLabel: { fontSize: 10.5, marginTop: 3, fontWeight: '600' },
-  pageContent: { padding: 18, paddingBottom: 100 },
+  navItem: { alignItems: 'center', justifyContent: 'center', minWidth: 80 },
+  navIcon: { width: 42, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
+  navText: { fontSize: 10.5, marginTop: 3, fontWeight: '600' },
+  page: { padding: 18, paddingBottom: 100 },
   pageTitle: { fontSize: 24, fontWeight: '800', textAlign: 'right', marginBottom: 18 },
   searchBox: { height: 50, borderWidth: 1, borderRadius: 15, flexDirection: 'row-reverse', alignItems: 'center', paddingHorizontal: 14, gap: 9, marginBottom: 14 },
-  inviteCard: { borderRadius: 18, padding: 13, flexDirection: 'row-reverse', alignItems: 'center', marginBottom: 10 },
-  inviteIcon: { width: 43, height: 43, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginLeft: 11 },
-  inviteText: { flex: 1, alignItems: 'flex-end' },
+  searchAction: { fontSize: 12, fontWeight: '800' },
   contactRow: { minHeight: 72, borderBottomWidth: 1, flexDirection: 'row-reverse', alignItems: 'center', gap: 11 },
-  contactText: { flex: 1, alignItems: 'flex-end' },
+  contactCopy: { flex: 1, alignItems: 'flex-end' },
   contactName: { fontSize: 15, fontWeight: '700', textAlign: 'right' },
-  contactHandle: { fontSize: 12, marginTop: 5, textAlign: 'right' },
-  placeholderPage: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 80 },
   profileCard: { borderRadius: 20, borderWidth: 1, padding: 16, flexDirection: 'row-reverse', alignItems: 'center' },
-  profileInfo: { flex: 1, alignItems: 'flex-end', marginRight: 12 },
+  profileCopy: { flex: 1, alignItems: 'flex-end', marginRight: 12 },
   profileName: { fontSize: 18, fontWeight: '800' },
-  profileEmail: { fontSize: 12, marginTop: 4 },
-  profileStatus: { fontSize: 12, marginTop: 5 },
-  settingsLabel: { textAlign: 'right', fontSize: 13, fontWeight: '700', marginTop: 24, marginBottom: 9 },
-  settingsBox: { borderRadius: 20, borderWidth: 1, overflow: 'hidden' },
-  settingRow: { minHeight: 62, flexDirection: 'row-reverse', alignItems: 'center', paddingHorizontal: 13, borderBottomWidth: 1, gap: 11 },
+  status: { fontSize: 12, marginTop: 5 },
+  settingRow: { minHeight: 62, borderWidth: 1, borderRadius: 18, flexDirection: 'row-reverse', alignItems: 'center', paddingHorizontal: 13, gap: 11, marginTop: 22 },
   settingIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
   settingTitle: { flex: 1, textAlign: 'right', fontSize: 14, fontWeight: '600' },
-  versionText: { alignItems: 'center', marginTop: 20 },
-  detailHeader: { minHeight: 68, borderBottomWidth: 1, flexDirection: 'row-reverse', alignItems: 'center', paddingHorizontal: 7 },
-  detailTitleWrap: { flex: 1, alignItems: 'flex-end', marginRight: 8 },
-  detailTitle: { fontSize: 16, fontWeight: '800' },
-  emptyChat: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 35 },
-  emptyChatIcon: { width: 76, height: 76, borderRadius: 25, alignItems: 'center', justifyContent: 'center', marginBottom: 15 },
-  emptyChatTitle: { fontSize: 18, fontWeight: '800' },
-  emptyChatText: { textAlign: 'center', fontSize: 13, lineHeight: 20, marginTop: 8 },
+  logout: { height: 50, borderWidth: 1, borderRadius: 15, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 22 },
+  logoutText: { fontSize: 14, fontWeight: '800' },
+  chatHeader: { minHeight: 68, borderBottomWidth: 1, flexDirection: 'row-reverse', alignItems: 'center', paddingHorizontal: 7 },
+  iconButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  chatHeaderCopy: { flex: 1, alignItems: 'flex-end', marginRight: 8 },
+  chatHeaderTitle: { fontSize: 16, fontWeight: '800' },
+  chatBody: { flex: 1 },
+  messages: { padding: 15, paddingBottom: 25, flexGrow: 1 },
+  bubble: { maxWidth: '82%', borderRadius: 17, borderWidth: 1, paddingHorizontal: 13, paddingVertical: 9, marginVertical: 4 },
+  mine: { alignSelf: 'flex-start', borderBottomLeftRadius: 5 },
+  theirs: { alignSelf: 'flex-end', borderBottomRightRadius: 5 },
   composer: { minHeight: 70, borderTopWidth: 1, flexDirection: 'row-reverse', alignItems: 'center', paddingHorizontal: 8, gap: 5 },
   composerInput: { flex: 1, height: 46, borderRadius: 22, paddingHorizontal: 17, fontSize: 14, textAlign: 'right' },
   sendButton: { width: 43, height: 43, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.62)', justifyContent: 'flex-end' },
+  modal: { borderTopLeftRadius: 25, borderTopRightRadius: 25, padding: 20, paddingBottom: 30 },
+  modalHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' },
+  segment: { flexDirection: 'row-reverse', backgroundColor: '#00000018', borderRadius: 14, padding: 3, marginTop: 17 },
+  segmentItem: { flex: 1, minHeight: 40, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
 });

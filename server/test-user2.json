@@ -1,0 +1,11 @@
+﻿{
+    "token":  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfNzMzM2M5MWQtMjYxZi00NWQ2LTlhM2EtNDE3NWIzYTkwMDZiIiwiaWF0IjoxNzg4MDgwMzMwLCJleHAiOjE3OTA2NzIzMzB9.IubgCQsCe8CvcmYASR_IwDxw7CeGodZcUM_MwqcxaA8",
+    "user":  {
+                 "id":  "usr_7333c91d-261f-45d6-9a3a-4175b3a9006b",
+                 "email":  "test2@example.com",
+                 "username":  "user_two",
+                 "displayName":  "????? ??",
+                 "avatarUrl":  null,
+                 "createdAt":  "2026-08-30T08:58:50.164Z"
+             }
+}
