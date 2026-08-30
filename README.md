@@ -36,8 +36,9 @@ npx eas-cli@latest build -p android --profile preview
 
 ## ساخت APK با Codemagic
 
-فایل `codemagic.yaml` در ریشه پروژه قرار دارد و workflow آن APK آزمایشی
-(`assembleDebug`) می‌سازد. برای استفاده:
+فایل `codemagic.yaml` در ریشه پروژه قرار دارد و workflow آن APK مستقل
+(`assembleRelease`) می‌سازد؛ بنابراین برای اجرای برنامه روی گوشی به Metro یا
+کامپیوتر توسعه‌دهنده نیاز ندارد. برای استفاده:
 
 1. یک repository خالی در GitHub بساز.
 2. در PowerShell از ریشه پروژه اجرا کن:
@@ -54,5 +55,5 @@ npx eas-cli@latest build -p android --profile preview
 3. در Codemagic با GitHub وارد شو، GitHub App را نصب کن و repository را به حساب
    شخصی Codemagic اضافه کن.
 4. workflow با نام `digino-android-apk` را انتخاب و Build را شروع کن.
-5. پس از موفقیت، از بخش Artifacts فایل `app-debug.apk` را دانلود کن و روی گوشی
+5. پس از موفقیت، از بخش Artifacts فایل APK داخل پوشه release را دانلود کن و روی گوشی
    نصب کن.
